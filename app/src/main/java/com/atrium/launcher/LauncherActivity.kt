@@ -17,6 +17,7 @@ class LauncherActivity : Activity() {
     lateinit var settings: LauncherSettings; private set
     lateinit var registry: SettingsRegistry; private set
     lateinit var engine: SearchEngine; private set
+    private lateinit var contacts: ContactsSearch
     lateinit var root: HomeRoot; private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,9 +33,10 @@ class LauncherActivity : Activity() {
         registry = SettingsRegistry(this, settings)
         index = AppIndex(this)
 
+        contacts = ContactsSearch(this)
         engine = SearchEngine(listOf(
             AppSearch(index),
-            ContactsSearch(this),
+            contacts,
             FallbackSearchProvider(settings) { intent, _ ->
                 root.blurOut()
                 try { startActivity(intent) } catch (_: Exception) { root.playIntro() }
@@ -103,6 +105,7 @@ class LauncherActivity : Activity() {
         super.onDestroy()
         if (instance == this) instance = null
         index.destroy()
+        contacts.close()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

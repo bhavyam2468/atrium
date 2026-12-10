@@ -74,9 +74,10 @@ class SettingsRegistry(
                 )
             ),
             run {
-                val installedEngines = settings.getInstalledFallbackEngines()
+                // Listed in the current priority order so "Move up" has a visible effect.
+                val installedEngines = settings.getOrderedInstalledEngines()
                 val engineNodes = ArrayList<SettingNode>()
-                for (engine in installedEngines) {
+                for ((i, engine) in installedEngines.withIndex()) {
                     engineNodes.add(
                         SettingNode.Toggle(
                             id = "fallback_${engine.id}",
@@ -87,7 +88,7 @@ class SettingsRegistry(
                             set = { settings.setEngineEnabled(engine.id, it) }
                         )
                     )
-                    if (installedEngines.size > 1) {
+                    if (i > 0) {
                         engineNodes.add(
                             SettingNode.Action(
                                 id = "move_up_${engine.id}",

@@ -2,8 +2,11 @@ package com.atrium.launcher
 
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.database.Cursor
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.ContactsContract
 import android.view.View
 
@@ -42,7 +45,7 @@ class AppSearch(private val index: AppIndex) : SearchProvider {
 
         val scored = ArrayList<Pair<Int, AppEntry>>()
         for (a in allApps) {
-            val score = Fzf.score(trimmed, a.label) ?: Fzf.score(trimmed, a.key)
+            val score = Fzf.score(trimmed, a.label)
             if (score != null) {
                 scored += score to a
             }
@@ -58,71 +61,112 @@ class ContactsSearch(private val context: Context) : SearchProvider {
     override val id = "contacts"
     override val title = "Contacts"
 
-    override fun query(q: String, limit: Int): List<Result> {
-        val trimmed = q.trim()
+    private class Contact(val name: String, val number: String, val cleanNum: String)
 
-        if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            return emptyList()
+    /**
+     * Contacts are read once and kept until the provider reports a change. Before this the
+     * whole phone table was queried on the main thread on every keystroke.
+     */
+    @Volatile private var cache: List<Contact>? = null
+    private var observing = false
+    private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) { cache = null }
+    }
+
+    fun close() {
+        if (observing) {
+            context.contentResolver.unregisterContentObserver(observer)
+            observing = false
         }
+    }
 
-        val results = ArrayList<Pair<Int, Result>>()
-        val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+    private fun contacts(): List<Contact> {
+        cache?.let { return it }
+        val list = loadContacts()
+        if (!observing) {
+            try {
+                context.contentResolver.registerContentObserver(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI, true, observer
+                )
+                observing = true
+            } catch (_: Exception) {}
+        }
+        cache = list
+        return list
+    }
+
+    private fun loadContacts(): List<Contact> {
+        val out = ArrayList<Contact>()
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER
         )
-
         try {
             val cursor: Cursor? = context.contentResolver.query(
-                uri, projection, null, null,
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI, projection, null, null,
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " COLLATE NOCASE ASC"
             )
             cursor?.use { c ->
                 val nameIdx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numIdx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
                 val seen = HashSet<String>()
-
                 while (c.moveToNext()) {
                     val name = if (nameIdx != -1) c.getString(nameIdx) ?: "" else ""
                     val number = if (numIdx != -1) c.getString(numIdx) ?: "" else ""
-                    val cleanNum = number.replace(Regex("[^0-9+]"), "")
-
+                    val cleanNum = number.replace(NON_DIAL_CHARS, "")
                     if (name.isEmpty() || cleanNum.isEmpty() || !seen.add("$name|$cleanNum")) continue
-
-                    val res = Result(name, number, score = 0) {
-                        try {
-                            val callIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanNum")).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(callIntent)
-                        } catch (_: Exception) {}
-                    }
-
-                    if (trimmed.isEmpty()) {
-                        results += 0 to res
-                    } else {
-                        val nameScore = Fzf.score(trimmed, name)
-                        val numScore = if (nameScore == null && trimmed.any { it.isDigit() }) {
-                            if (cleanNum.contains(trimmed)) 50 else null
-                        } else null
-
-                        val finalScore = nameScore ?: numScore
-                        if (finalScore != null) {
-                            results += finalScore to Result(name, number, score = finalScore, run = res.run)
-                        }
-                    }
+                    out += Contact(name, number, cleanNum)
                 }
             }
         } catch (_: Exception) {}
+        return out
+    }
 
-        if (trimmed.isEmpty()) {
-            results.sortBy { it.second.title.lowercase(java.util.Locale.ROOT) }
-            return results.map { it.second }
+    private fun dial(cleanNum: String) {
+        try {
+            val callIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanNum")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(callIntent)
+        } catch (_: Exception) {}
+    }
+
+    override fun query(q: String, limit: Int): List<Result> {
+        val trimmed = q.trim()
+
+        if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            cache = null
+            return emptyList()
         }
 
-        results.sortWith(compareByDescending<Pair<Int, Result>> { it.first }.thenBy { it.second.title })
-        return results.take(limit).map { it.second }
+        val all = contacts()
+
+        if (trimmed.isEmpty()) {
+            // Already sorted by name by the query. Capped so a big address book doesn't
+            // build thousands of rows every time search opens.
+            return all.asSequence().take(limit).map { ct ->
+                Result(ct.name, ct.number, score = 0) { dial(ct.cleanNum) }
+            }.toList()
+        }
+
+        val hasDigit = trimmed.any { it.isDigit() }
+        val results = ArrayList<Pair<Int, Contact>>()
+        for (ct in all) {
+            val nameScore = Fzf.score(trimmed, ct.name)
+            val finalScore = nameScore
+                ?: if (hasDigit && ct.cleanNum.contains(trimmed)) 50 else null
+            if (finalScore != null) results += finalScore to ct
+        }
+
+        results.sortWith(compareByDescending<Pair<Int, Contact>> { it.first }.thenBy { it.second.name })
+        return results.take(limit).map { (score, ct) ->
+            Result(ct.name, ct.number, score = score) { dial(ct.cleanNum) }
+        }
+    }
+
+    private companion object {
+        val NON_DIAL_CHARS = Regex("[^0-9+]")
     }
 }
 

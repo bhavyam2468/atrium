@@ -205,7 +205,9 @@ class HomeRoot(
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     pinned = null
-                    refreshResults()
+                    // closeCleanup() clears the text after hiding search. Rebuilding every
+                    // column for an invisible view there is wasted work on each app launch.
+                    if (search.visibility == VISIBLE) refreshResults()
                 }
             })
             setOnEditorActionListener { _, action, _ ->
@@ -280,7 +282,8 @@ class HomeRoot(
 
     fun showAppContext(app: AppEntry, isFavorite: Boolean) {
         currentPopup?.dismiss()
-        val popup = AppContextPopup(
+        lateinit var popup: AppContextPopup
+        popup = AppContextPopup(
             context = context,
             app = app,
             isFavorite = isFavorite,
@@ -290,8 +293,10 @@ class HomeRoot(
                 refreshPins()
             },
             onDismiss = {
-                removeView(currentPopup)
-                currentPopup = null
+                // Remove this popup, not whatever currentPopup points to by the time the
+                // exit animation ends (it may already be a newer popup).
+                removeView(popup)
+                if (currentPopup === popup) currentPopup = null
             }
         )
         currentPopup = popup
@@ -321,8 +326,9 @@ class HomeRoot(
 
     fun refresh() {
         refreshPins()
-        refreshResults()
-        settingsView.rebuild()
+        if (search.visibility == VISIBLE) refreshResults()
+        // openSettings() rebuilds on open, so only refresh it here if it's showing.
+        if (isSettingsOpen) settingsView.rebuild()
     }
 
     fun refreshPins() {
@@ -525,6 +531,8 @@ class HomeRoot(
     }
 
     private fun prepareSearch() {
+        // Already visible means results are current (e.g. grabbing search mid-animation).
+        if (search.visibility == VISIBLE) return
         search.visibility = VISIBLE
         refreshResults()
     }
