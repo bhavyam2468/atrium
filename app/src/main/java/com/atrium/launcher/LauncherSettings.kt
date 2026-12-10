@@ -72,34 +72,32 @@ class LauncherSettings(private val activity: Activity) {
         prefs.edit().putBoolean("fallback_engine_$id", enabled).apply()
     }
 
-    fun getActiveFallbackEngines(): List<FallbackEngine> {
-        val installed = getInstalledFallbackEngines().associateBy { it.id }
-        val order = fallbackEnginesOrder.split(',').filter { it.isNotEmpty() }
-        val result = ArrayList<FallbackEngine>()
-        for (id in order) {
-            val engine = installed[id]
-            if (engine != null && isEngineEnabled(id)) {
-                result.add(engine)
-            }
+    private fun storedOrder(): List<String> = fallbackEnginesOrder.split(',').filter { it.isNotEmpty() }
+
+    /** Installed engines in the user's saved order. Engines missing from the order go last. */
+    fun getOrderedInstalledEngines(): List<FallbackEngine> {
+        val order = storedOrder()
+        return getInstalledFallbackEngines().sortedBy { e ->
+            order.indexOf(e.id).let { if (it == -1) Int.MAX_VALUE else it }
         }
-        for (engine in installed.values) {
-            if (engine !in result && isEngineEnabled(engine.id)) {
-                result.add(engine)
-            }
-        }
-        return result
     }
 
+    fun getActiveFallbackEngines(): List<FallbackEngine> =
+        getOrderedInstalledEngines().filter { isEngineEnabled(it.id) }
+
+    /**
+     * Swaps an engine with its installed neighbour. Moving within the raw stored list could
+     * swap with an engine that isn't installed, so the tap did nothing visible.
+     */
     fun moveEngine(id: String, up: Boolean) {
-        val list = fallbackEnginesOrder.split(',').filter { it.isNotEmpty() }.toMutableList()
-        val idx = list.indexOf(id)
+        val visible = getOrderedInstalledEngines().map { it.id }.toMutableList()
+        val idx = visible.indexOf(id)
         if (idx == -1) return
         val targetIdx = if (up) idx - 1 else idx + 1
-        if (targetIdx in list.indices) {
-            val item = list.removeAt(idx)
-            list.add(targetIdx, item)
-            fallbackEnginesOrder = list.joinToString(",")
-        }
+        if (targetIdx !in visible.indices) return
+        visible[idx] = visible[targetIdx].also { visible[targetIdx] = visible[idx] }
+        val rest = storedOrder().filter { it !in visible }
+        fallbackEnginesOrder = (visible + rest).joinToString(",")
     }
 
     fun applyInitial() {
