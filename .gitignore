@@ -8,3 +8,6 @@ captures/
 .externalNativeBuild
 .cxx
 *.apk
+
+# Kotlin 2.x session files
+.kotlin/
