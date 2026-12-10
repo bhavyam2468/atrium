@@ -7,8 +7,14 @@ import kotlin.math.abs
  * Supports exact substring / prefix matching and strict 1-degree error tolerance
  * (Levenshtein distance = 1 for typos: 1 insertion, 1 deletion, or 1 substitution).
  * Rejects matches with >= 2 errors.
+ *
+ * Typo tolerance needs a query of at least MIN_TYPO_LEN chars and compares against word
+ * prefixes of at least 2 chars. Without those limits one edit turns a single letter into
+ * the first letter of any word, so typing "x" matched every app and every contact.
  */
 object Fzf {
+
+    private const val MIN_TYPO_LEN = 2
 
     fun score(pattern: CharSequence, target: CharSequence): Int? {
         val pLen = pattern.length
@@ -27,6 +33,8 @@ object Fzf {
             return 120 + prefixBonus + wordStartBonus + (pLen * 10) - (subIdx * 3)
         }
 
+        if (pLen < MIN_TYPO_LEN) return null
+
         // 2. Strict 1-degree error tolerance (distance == 1) against target or words in target
         val words = extractWords(t)
         var best1ErrorScore: Int? = null
@@ -34,7 +42,7 @@ object Fzf {
         for ((wIdx, word) in words.withIndex()) {
             val wLen = word.length
             for (len in (pLen - 1)..(pLen + 1)) {
-                if (len <= 0 || len > wLen) continue
+                if (len < 2 || len > wLen) continue
                 val candidate = word.substring(0, len)
                 if (isLevenshtein1(p, candidate)) {
                     val score = 80 + (pLen * 8) - (wIdx * 6)

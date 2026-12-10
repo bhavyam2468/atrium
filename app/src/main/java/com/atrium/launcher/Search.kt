@@ -42,7 +42,7 @@ class AppSearch(private val index: AppIndex) : SearchProvider {
 
         val scored = ArrayList<Pair<Int, AppEntry>>()
         for (a in allApps) {
-            val score = Fzf.score(trimmed, a.label) ?: Fzf.score(trimmed, a.key)
+            val score = Fzf.score(trimmed, a.label)
             if (score != null) {
                 scored += score to a
             }
