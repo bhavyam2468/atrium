@@ -24,10 +24,11 @@ class LauncherSettings(private val activity: Activity) {
         get() = prefs.getBoolean("blur_enabled", true)
         set(value) = prefs.edit().putBoolean("blur_enabled", value).apply()
 
-    // Animation duration multiplier: 0.5f (fast), 1.0f (normal), 1.5f (relaxed)
+    // Animation duration multiplier: 0.75f (snappy), 1.0f (normal), 1.5f (relaxed).
+    // Clamped because a zero or negative value makes ValueAnimator.setDuration throw.
     var animSpeed: Float
-        get() = prefs.getFloat("anim_speed", 1.0f)
-        set(value) = prefs.edit().putFloat("anim_speed", value).apply()
+        get() = prefs.getFloat("anim_speed", 1.0f).let { if (it.isNaN()) 1.0f else it.coerceIn(MIN_ANIM_SPEED, MAX_ANIM_SPEED) }
+        set(value) = prefs.edit().putFloat("anim_speed", value.coerceIn(MIN_ANIM_SPEED, MAX_ANIM_SPEED)).apply()
 
     val allFallbackEngines = listOf(
         FallbackEngine("web", "Web", null) { q ->
@@ -138,6 +139,11 @@ class LauncherSettings(private val activity: Activity) {
             }
             activity.startActivity(intent)
         } catch (_: Exception) {}
+    }
+
+    private companion object {
+        const val MIN_ANIM_SPEED = 0.1f
+        const val MAX_ANIM_SPEED = 4f
     }
 }
 

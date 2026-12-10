@@ -36,7 +36,8 @@
 
         <receiver
             android:name=".AtriumCliReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:permission="android.permission.DUMP">
             <intent-filter>
                 <action android:name="com.atrium.launcher.CLI" />
             </intent-filter>

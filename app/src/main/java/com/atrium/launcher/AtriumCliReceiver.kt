@@ -3,15 +3,15 @@ package com.atrium.launcher
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * Atrium ADB Remote Control Receiver.
  * Receives intent: adb shell am broadcast -a com.atrium.launcher.CLI --es cmd "<command>"
  * Sets resultData with confirmation/output for ADB stdout.
+ *
+ * The receiver is guarded by android.permission.DUMP in the manifest. The adb shell user
+ * holds it, regular apps can't get it, so other apps on the phone can't drive the launcher
+ * or read contact names out of search results.
  */
 class AtriumCliReceiver : BroadcastReceiver() {
 
@@ -103,11 +103,7 @@ class AtriumCliReceiver : BroadcastReceiver() {
 
             "open_app" -> {
                 if (arg.isEmpty()) return "ERROR: specify app name or package"
-                val app = index.apps.firstOrNull {
-                    it.label.equals(arg, ignoreCase = true) ||
-                        it.key == arg.lowercase() ||
-                        it.component.packageName.equals(arg, ignoreCase = true)
-                } ?: return "ERROR: app \"$arg\" not found"
+                val app = findApp(index, arg) ?: return "ERROR: app \"$arg\" not found"
                 index.launch(app, null)
                 "ok: launched ${app.label} (${app.component.packageName})"
             }
@@ -120,11 +116,7 @@ class AtriumCliReceiver : BroadcastReceiver() {
 
             "add_favorite" -> {
                 if (arg.isEmpty()) return "ERROR: specify app name or package"
-                val app = index.apps.firstOrNull {
-                    it.label.equals(arg, ignoreCase = true) ||
-                        it.key == arg.lowercase() ||
-                        it.component.packageName.equals(arg, ignoreCase = true)
-                } ?: return "ERROR: app \"$arg\" not found"
+                val app = findApp(index, arg) ?: return "ERROR: app \"$arg\" not found"
                 index.addPin(app)
                 root.refreshPins()
                 "ok: added ${app.label} to favorites"
@@ -132,11 +124,7 @@ class AtriumCliReceiver : BroadcastReceiver() {
 
             "remove_favorite" -> {
                 if (arg.isEmpty()) return "ERROR: specify app name or package"
-                val app = index.apps.firstOrNull {
-                    it.label.equals(arg, ignoreCase = true) ||
-                        it.key == arg.lowercase() ||
-                        it.component.packageName.equals(arg, ignoreCase = true)
-                } ?: return "ERROR: app \"$arg\" not found"
+                val app = findApp(index, arg) ?: return "ERROR: app \"$arg\" not found"
                 index.removePin(app)
                 root.refreshPins()
                 "ok: removed ${app.label} from favorites"
@@ -192,7 +180,9 @@ class AtriumCliReceiver : BroadcastReceiver() {
                         "ok: blur_enabled set to ${settings.blurEnabled}"
                     }
                     "anim_speed" -> {
-                        settings.animSpeed = value.toFloatOrNull() ?: 1.0f
+                        val speed = value.toFloatOrNull()
+                        if (speed == null || speed.isNaN()) return "ERROR: anim_speed must be a number"
+                        settings.animSpeed = speed
                         "ok: anim_speed set to ${settings.animSpeed}"
                     }
                     else -> "ERROR: unsupported setting key \"$key\""
@@ -200,6 +190,15 @@ class AtriumCliReceiver : BroadcastReceiver() {
             }
 
             else -> "ERROR: unknown command \"$verb\". Run \"help\" for usage."
+        }
+    }
+
+    private fun findApp(index: AppIndex, arg: String): AppEntry? {
+        val key = arg.lowercase()
+        return index.apps.firstOrNull {
+            it.label.equals(arg, ignoreCase = true) ||
+                it.key == key ||
+                it.component.packageName.equals(arg, ignoreCase = true)
         }
     }
 }
